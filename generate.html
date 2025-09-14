@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>QR Trái Tim — Generator</title>
+  <style>
+    body{font-family:system-ui,Segoe UI,Roboto,Arial;margin:24px;background:#fafafa;color:#111}
+    .wrap{max-width:900px;margin:0 auto}
+    label{display:block;margin-bottom:6px;font-weight:600}
+    input[type=text]{width:100%;padding:10px;border-radius:8px;border:1px solid #ddd}
+    .row{display:flex;gap:12px;margin-top:12px;align-items:center}
+    button{padding:10px 14px;border-radius:10px;border:0;background:#0b74ff;color:white;cursor:pointer}
+    .preview{margin-top:18px;padding:18px;border-radius:12px;background:white;border:1px solid #eee;display:flex;gap:18px;align-items:center}
+    .svg-wrap{width:260px;height:260px;display:flex;align-items:center;justify-content:center}
+    .instructions{font-size:0.95rem;color:#444;margin-top:10px}
+    a.link{color:#0b74ff;text-decoration:none}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h2>QR Hình Trái Tim — Generator</h2>
+    <p>Nhập URL bạn muốn mã hóa (ví dụ địa chỉ trang đích), chọn kích thước rồi nhấn Generate.</p>
+
+    <label for="url">URL</label>
+    <input id="url" type="text" value="https://example.com/love-landing.html" />
+
+    <div class="row">
+      <label for="size">Kích thước (px)</label>
+      <input id="size" type="number" value="800" min="200" max="2000" />
+      <label style="margin-left:12px">Màu nền</label>
+      <input id="bg" type="color" value="#ffffff" />
+      <label style="margin-left:12px">Màu chấm</label>
+      <input id="fg" type="color" value="#111111" />
+    </div>
+
+    <div class="row">
+      <button id="gen">Generate</button>
+      <button id="downloadPng" disabled>Download PNG</button>
+      <button id="downloadSvg" disabled>Download SVG</button>
+    </div>
+
+    <div class="preview">
+      <div class="svg-wrap" id="preview"></div>
+      <div>
+        <div style="font-weight:700">Preview</div>
+        <div class="instructions">
+          Mã QR sẽ được **mask** bằng hình trái tim. Tớ đã đặt <code>error correction = H</code> (tolerates ~30% lỗi) để tăng cơ hội quét được.
+          <br><br>
+          Sau khi tạo, hãy thử quét trên nhiều điện thoại và in thử cỡ thật để kiểm tra.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- qrcode-generator lib (supports error correction levels) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+
+  <script>
+    const genBtn = document.getElementById('gen');
+    const preview = document.getElementById('preview');
+    const downloadPng = document.getElementById('downloadPng');
+    const downloadSvg = document.getElementById('downloadSvg');
+
+    function heartPath(viewBoxSize){
+      // path drawn in viewBox 0 0 100 100 then scaled using viewBox attr on svg string
+      // This is a smooth heart-ish path in 0..100 coordinates
+      return "M50 15 C35 0 0 25 25 50 C40 68 50 78 50 78 C50 78 60 68 75 50 C100 25 65 0 50 15 Z";
+    }
+
+    function buildMaskedSVGFromDataURL(dataURL, size, bg, fg){
+      // We will create an SVG with a mask: white heart over black background; image masked so only heart shows
+      const view = 100;
+      const path = heartPath(view);
+      // Build svg string
+      const svg = `
+<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${view} ${view}">
+  <defs>
+    <mask id="m">
+      <rect width="100%" height="100%" fill="black"/>
+      <path d="${path}" fill="white" transform="scale(0.95) translate(2.5,2.5)"/>
+    </mask>
+  </defs>
+  <rect width="100%" height="100%" fill="${bg}"/>
+  <image href="${dataURL}" width="100%" height="100%" preserveAspectRatio="xMidYMid slice" mask="url(#m)"/>
+  <!-- optionally draw a soft stroke around heart -->
+  <path d="${path}" fill="none" stroke="${fg}" stroke-opacity="0.06" stroke-width="1.5" transform="scale(0.95) translate(2.5,2.5)"/>
+</svg>`;
+      return svg;
+    }
+
+    function generateQRCodeDataURL(text, size, bg, fg){
+      // uses qrcode-generator library to draw to canvas and return dataURL
+      const typeNumber = 0; // 0 = automatic
+      // error correction level H
+      const qr = qrcode(typeNumber, 'H');
+      qr.addData(text);
+      qr.make();
+
+      // create canvas, draw modules manually to allow colors/background
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0,0,size,size);
+
+      const moduleCount = qr.getModuleCount();
+      const tileW = size / moduleCount;
+      const tileH = size / moduleCount;
+
+      ctx.fillStyle = fg;
+      for (let r = 0; r < moduleCount; r++) {
+        for (let c = 0; c < moduleCount; c++) {
+          if (qr.isDark(r, c)) {
+            // draw square for module
+            ctx.fillRect(Math.round(c*tileW), Math.round(r*tileH), Math.ceil(tileW), Math.ceil(tileH));
+          }
+        }
+      }
+      return canvas.toDataURL("image/png");
+    }
+
+    let lastSvgString = '';
+    genBtn.addEventListener('click', ()=>{
+      const text = document.getElementById('url').value.trim();
+      if(!text){ alert('Nhập URL trước nhé.'); return; }
+      const size = parseInt(document.getElementById('size').value) || 800;
+      const bg = document.getElementById('bg').value;
+      const fg = document.getElementById('fg').value;
+
+      // create QR dataURL
+      const qrData = generateQRCodeDataURL(text, size, bg, fg);
+      // create masked svg
+      const svgStr = buildMaskedSVGFromDataURL(qrData, size, bg, fg);
+      lastSvgString = svgStr;
+
+      // show preview (as inline svg)
+      preview.innerHTML = svgStr;
+
+      downloadPng.disabled = false;
+      downloadSvg.disabled = false;
+    });
+
+    downloadSvg.addEventListener('click', ()=>{
+      if(!lastSvgString) return;
+      const blob = new Blob([lastSvgString], {type:'image/svg+xml;charset=utf-8'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'qr-heart.svg'; document.body.appendChild(a); a.click();
+      setTimeout(()=>{ URL.revokeObjectURL(url); a.remove(); }, 200);
+    });
+
+    downloadPng.addEventListener('click', ()=>{
+      if(!lastSvgString) return;
+      // convert svg string to image then canvas to get PNG
+      const svgBlob = new Blob([lastSvgString], {type:'image/svg+xml;charset=utf-8'});
+      const url = URL.createObjectURL(svgBlob);
+      const img = new Image();
+      img.onload = ()=>{
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width; canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        // white background to avoid transparency issues
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(0,0,canvas.width,canvas.height);
+        ctx.drawImage(img,0,0);
+        const pngData = canvas.toDataURL('image/png');
+        const a = document.createElement('a');
+        a.href = pngData; a.download = 'qr-heart.png'; document.body.appendChild(a); a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      };
+      img.onerror = ()=>{ alert('Không chuyển đổi SVG->PNG được trên trình duyệt này.'); URL.revokeObjectURL(url); };
+      img.src = url;
+    });
+
+  </script>
+</body>
+</html>
